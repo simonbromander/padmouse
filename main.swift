@@ -46,6 +46,16 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         GCController.startWirelessControllerDiscovery {}
         attach()
 
+        #if DEBUG
+        // Test hook, only in debug builds: trigger an action without the controller.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.padmouse.test"), object: nil, queue: .main) { [weak self] n in
+            switch n.object as? String {
+            case "desktopLeft": self?.key(123, flags: .maskControl)
+            case "desktopRight": self?.key(124, flags: .maskControl)
+            default: break
+            }
+        }
+        #endif
         Timer.scheduledTimer(withTimeInterval: 1.0 / tickHz, repeats: true) { [weak self] _ in self?.tick() }
         Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.rebuildMenu() }
     }
@@ -263,16 +273,28 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         e.post(tap: .cghidEventTap)
     }
 
+    /// Send one key press. Modifier keys in `flags` are pressed and released as separate events,
+    /// like a real keyboard does. macOS system shortcuts (such as Control+Arrow to switch desktops)
+    /// ignore a key event that only carries modifier flags.
     func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
         guard active else { return }
-        var flags = flags
+        let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55)]
+        let mods = modifierKeys.filter { flags.contains($0.0) }
+        var extra: CGEventFlags = []
         // A real keyboard marks arrow keys with these flags. Some apps and system shortcuts need them.
-        if (123...126).contains(code) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
-        for down in [true, false] {
-            guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
-            e.flags = flags
+        if (123...126).contains(code) { extra = [.maskNumericPad, .maskSecondaryFn] }
+
+        var held: CGEventFlags = []
+        func post(_ k: CGKeyCode, down: Bool, flags f: CGEventFlags, modifier: Bool) {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: k, keyDown: down) else { return }
+            if modifier { e.type = .flagsChanged }
+            e.flags = f
             e.post(tap: .cghidEventTap)
         }
+        for (flag, k) in mods { held.insert(flag); post(k, down: true, flags: held, modifier: true) }
+        post(code, down: true, flags: held.union(extra), modifier: false)
+        post(code, down: false, flags: held.union(extra), modifier: false)
+        for (flag, k) in mods.reversed() { held.remove(flag); post(k, down: false, flags: held, modifier: true) }
     }
 
     /// Open Mission Control directly, so it works whatever the keyboard shortcut is.
