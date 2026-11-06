@@ -8,6 +8,11 @@ struct PadBinding: Identifiable {
     let fallbackSymbol: String
     let label: String
     var hint: String? = nil
+    /// Elements that light up this row. Defaults to `id`.
+    var pressIds: [String]? = nil
+
+    static let dpadUp = "Direction Pad Up", dpadDown = "Direction Pad Down"
+    static let dpadLeft = "Direction Pad Left", dpadRight = "Direction Pad Right"
 
     static let groups: [(title: String, items: [PadBinding])] = [
         ("Mouse", [
@@ -16,17 +21,19 @@ struct PadBinding: Identifiable {
             PadBinding(id: GCInputButtonA, fallbackSymbol: "a.circle.fill", label: "Left click", hint: "Hold to drag"),
             PadBinding(id: GCInputButtonB, fallbackSymbol: "b.circle.fill", label: "Right click"),
             PadBinding(id: GCInputRightTrigger, fallbackSymbol: "r2.rectangle.roundedtop.fill", label: "Precise pointer", hint: "Hold"),
+            PadBinding(id: GCInputLeftTrigger, fallbackSymbol: "l2.rectangle.roundedtop.fill", label: "Fast pointer", hint: "Hold"),
         ]),
         ("Keys", [
             PadBinding(id: GCInputButtonX, fallbackSymbol: "x.circle.fill", label: "Escape"),
             PadBinding(id: GCInputButtonY, fallbackSymbol: "y.circle.fill", label: "Mission Control"),
-            PadBinding(id: GCInputDirectionPad, fallbackSymbol: "dpad.fill", label: "Arrow keys"),
+            PadBinding(id: GCInputDirectionPad, fallbackSymbol: "dpad.fill", label: "Switch desktop", hint: "D-pad ← →", pressIds: [dpadLeft, dpadRight]),
+            PadBinding(id: dpadDown, fallbackSymbol: "dpad.down.filled", label: "Return"),
             PadBinding(id: GCInputButtonMenu, fallbackSymbol: "line.3.horizontal.circle.fill", label: "Return"),
             PadBinding(id: GCInputLeftShoulder, fallbackSymbol: "l1.rectangle.roundedbottom.fill", label: "Back", hint: "⌘["),
             PadBinding(id: GCInputRightShoulder, fallbackSymbol: "r1.rectangle.roundedbottom.fill", label: "Forward", hint: "⌘]"),
         ]),
         ("Voice and app", [
-            PadBinding(id: GCInputLeftTrigger, fallbackSymbol: "l2.rectangle.roundedtop.fill", label: "Dictate with Mumla", hint: "Hold and talk"),
+            PadBinding(id: dpadUp, fallbackSymbol: "dpad.up.filled", label: "Dictate with Mumla", hint: "Hold and talk"),
             PadBinding(id: GCInputButtonOptions, fallbackSymbol: "ellipsis.circle.fill", label: "Pause or resume"),
             PadBinding(id: GCInputButtonShare, fallbackSymbol: "square.and.arrow.up.circle.fill", label: "Show this cheat sheet", hint: "Hold"),
         ]),
@@ -50,8 +57,10 @@ struct PadBinding: Identifiable {
         guard let profile else { return [] }
         var out = Set<String>()
         for b in all {
-            if let btn = profile.buttons[b.id], btn.isPressed { out.insert(b.id) }
-            if let pad = profile.dpads[b.id], hypotf(pad.xAxis.value, pad.yAxis.value) > 0.3 { out.insert(b.id) }
+            for id in b.pressIds ?? [b.id] {
+                if let btn = profile.buttons[id], btn.isPressed { out.insert(b.id) }
+                if let pad = profile.dpads[id], hypotf(pad.xAxis.value, pad.yAxis.value) > 0.3 { out.insert(b.id) }
+            }
         }
         return out
     }

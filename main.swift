@@ -45,7 +45,14 @@ final class PadMouse: NSObject, NSApplicationDelegate {
 
     func rebuildMenu() {
         let trusted = AXIsProcessTrusted()
-        statusItem.button?.title = !trusted ? "🎮⚠︎" : (enabled && pad != nil ? "🎮" : "🎮⏸")
+        // Template symbols are monochrome and follow the menu bar's light or dark look.
+        let running = trusted && enabled && pad != nil
+        let symbol = !trusted ? "exclamationmark.triangle.fill" : (running ? "gamecontroller.fill" : "gamecontroller")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "PadMouse")
+        image?.isTemplate = true
+        statusItem.button?.image = image
+        statusItem.button?.title = ""
+        statusItem.button?.appearsDisabled = trusted && !running
         let m = NSMenu()
         let name = pad?.controller?.vendorName ?? "No controller"
         m.addItem(withTitle: "Controller: \(name)", action: nil, keyEquivalent: "")
@@ -84,14 +91,14 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         g.buttonB.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.right, down: p) }
         g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
         g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }
-        g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(126) } }
-        g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(125) } }
-        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123) } }
-        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124) } }
+        g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                        // Hold Control for Mumla
+        g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }               // Return
+        // Left and right switch desktops (Control+Left / Control+Right, the macOS default shortcuts).
+        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123, flags: .maskControl) } }
+        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124, flags: .maskControl) } }
         g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }  // Cmd+[ back
         g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } } // Cmd+] forward
         g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }                // Return
-        g.leftTrigger.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                    // Hold Control for Mumla
         g.buttonOptions?.pressedChangedHandler = { [weak self] _, _, p in
             guard p, let s = self, !s.overlay.isVisible else { return }
             s.toggle()
@@ -120,6 +127,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         guard active else { return }
         var speed = maxSpeed
         if g.rightTrigger.value > 0.3 { speed *= 0.25 }  // R2: precision
+        if g.leftTrigger.value > 0.3 { speed *= 2.0 }    // L2: fast
 
         let (mx, my) = curve(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
         if mx != 0 || my != 0 {
