@@ -2,6 +2,7 @@
 import AppKit
 import GameController
 import ApplicationServices
+import ServiceManagement
 
 final class PadMouse: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
@@ -28,6 +29,12 @@ final class PadMouse: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // Start at login by default, unless the user turned it off in the menu.
+        let login = SMAppService.mainApp
+        if !UserDefaults.standard.bool(forKey: "loginItemOptOut") && login.status != .enabled {
+            do { try login.register() } catch { NSLog("PadMouse: login item register failed: \(error)") }
+        }
+        NSLog("PadMouse: login item status \(login.status.rawValue)")
         rebuildMenu()
 
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -62,12 +69,28 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         s.target = self
         let t = m.addItem(withTitle: enabled ? "Pause mouse control" : "Resume mouse control", action: #selector(toggle), keyEquivalent: "")
         t.target = self
+        let l = m.addItem(withTitle: "Start at login", action: #selector(toggleLoginItem), keyEquivalent: "")
+        l.target = self
+        l.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        m.addItem(.separator())
         let q = m.addItem(withTitle: "Quit PadMouse", action: #selector(quit), keyEquivalent: "q")
         q.target = self
         statusItem.menu = m
     }
 
     @objc func toggle() { enabled.toggle(); releaseAll(); rebuildMenu() }
+    @objc func toggleLoginItem() {
+        let service = SMAppService.mainApp
+        if service.status == .enabled {
+            try? service.unregister()
+            UserDefaults.standard.set(true, forKey: "loginItemOptOut")
+        } else {
+            try? service.register()
+            UserDefaults.standard.set(false, forKey: "loginItemOptOut")
+            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        }
+        rebuildMenu()
+    }
     @objc func quit() { releaseAll(); NSApp.terminate(nil) }
     @objc func previewCheatSheet() {
         showCheatSheet(true)
@@ -140,6 +163,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             if let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: btn) {
                 e.setIntegerValueField(.mouseEventDeltaX, value: Int64(mx * speed))
                 e.setIntegerValueField(.mouseEventDeltaY, value: Int64(-my * speed))
+                e.flags = []  // Never inherit a held modifier (Control+click would be a right click).
                 e.post(tap: .cghidEventTap)
             }
         }
@@ -152,6 +176,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             scrollRemainder.x -= CGFloat(dx); scrollRemainder.y -= CGFloat(dy)
             if dx != 0 || dy != 0,
                let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
+                e.flags = []
                 e.post(tap: .cghidEventTap)
             }
         }
@@ -195,6 +220,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         }
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: b) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: b == .left ? clickCount : 1)
+        e.flags = []  // Never inherit a held modifier (Control+click would be a right click).
         e.post(tap: .cghidEventTap)
     }
 
