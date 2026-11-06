@@ -148,15 +148,19 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             s.mouseButton(.right, down: p)
         }
         g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
-        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }
+        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(51) } }                  // Backspace
         g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                        // Hold Control for Mumla
         g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }               // Return
-        // Left and right switch desktops (Control+Left / Control+Right, the macOS default shortcuts).
-        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123, flags: .maskControl) } }
-        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124, flags: .maskControl) } }
-        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }  // Cmd+[ back
-        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } } // Cmd+] forward
-        g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }                // Return
+        // D-pad left and right: back and forward (Cmd+[ / Cmd+]).
+        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }
+        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } }
+        // L1 and R1 switch desktops (Control+Left / Control+Right, the macOS default shortcuts).
+        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123, flags: .maskControl) } }
+        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124, flags: .maskControl) } }
+        // Left stick click (L3) sends Return. Right stick click (R3) sends Cmd+Return, the "approve" shortcut in Claude.
+        g.leftThumbstickButton?.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }
+        g.rightThumbstickButton?.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36, flags: .maskCommand) } }
+        g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }     // Mission Control
         g.buttonOptions?.pressedChangedHandler = { [weak self] _, _, p in
             guard p, let s = self, !s.overlay.isVisible else { return }
             s.toggle()
