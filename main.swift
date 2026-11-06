@@ -9,17 +9,22 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     var pad: GCExtendedGamepad?
     var leftDown = false
     var rightDown = false
+    var controlHeld = false
     var lastClickTime: TimeInterval = 0
     var lastClickPoint = CGPoint.zero
     var clickCount: Int64 = 0
     var scrollRemainder = CGPoint.zero
     let source = CGEventSource(stateID: .hidSystemState)
+    let overlay = CheatSheetOverlay()
 
     // Tuning
     let tickHz = 120.0
     let deadzone: Float = 0.12
     let maxSpeed: CGFloat = 22      // px per tick at full tilt
     let maxScroll: CGFloat = 28     // px per tick at full tilt
+
+    /// Actions run only when mouse control is on, access is granted and the cheat sheet is closed.
+    var active: Bool { enabled && !overlay.isVisible && AXIsProcessTrusted() }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -46,6 +51,8 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         m.addItem(withTitle: "Controller: \(name)", action: nil, keyEquivalent: "")
         m.addItem(withTitle: trusted ? "Accessibility: granted" : "Accessibility: NOT granted", action: nil, keyEquivalent: "")
         m.addItem(.separator())
+        let s = m.addItem(withTitle: "Show cheat sheet (3 s)", action: #selector(previewCheatSheet), keyEquivalent: "")
+        s.target = self
         let t = m.addItem(withTitle: enabled ? "Pause mouse control" : "Resume mouse control", action: #selector(toggle), keyEquivalent: "")
         t.target = self
         let q = m.addItem(withTitle: "Quit PadMouse", action: #selector(quit), keyEquivalent: "q")
@@ -55,16 +62,28 @@ final class PadMouse: NSObject, NSApplicationDelegate {
 
     @objc func toggle() { enabled.toggle(); releaseAll(); rebuildMenu() }
     @objc func quit() { releaseAll(); NSApp.terminate(nil) }
+    @objc func previewCheatSheet() {
+        showCheatSheet(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.showCheatSheet(false) }
+    }
+
+    func showCheatSheet(_ show: Bool) {
+        if show { releaseAll() }
+        overlay.model.controllerName = pad?.controller?.vendorName ?? "No controller"
+        overlay.model.paused = !enabled
+        overlay.setVisible(show)
+    }
 
     func attach() {
         pad = GCController.controllers().compactMap { $0.extendedGamepad }.first
         rebuildMenu()
         guard let g = pad else { return }
+        overlay.model.symbols = PadBinding.symbols(from: g.controller?.physicalInputProfile)
 
         g.buttonA.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.left, down: p) }
         g.buttonB.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.right, down: p) }
         g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
-        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(126, flags: .maskControl) } } // Mission Control
+        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }
         g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(126) } }
         g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(125) } }
         g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123) } }
@@ -72,9 +91,13 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }  // Cmd+[ back
         g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } } // Cmd+] forward
         g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }                // Return
+        g.leftTrigger.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                    // Hold Control for Mumla
         g.buttonOptions?.pressedChangedHandler = { [weak self] _, _, p in
-            guard p, let s = self else { return }
+            guard p, let s = self, !s.overlay.isVisible else { return }
             s.toggle()
+        }
+        g.controller?.physicalInputProfile.buttons[GCInputButtonShare]?.pressedChangedHandler = { [weak self] _, _, p in
+            self?.showCheatSheet(p)
         }
     }
 
@@ -89,10 +112,14 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     }
 
     func tick() {
-        guard enabled, let g = pad, AXIsProcessTrusted() else { return }
+        guard let g = pad else { return }
+        if overlay.isVisible {
+            overlay.model.update(pressed: PadBinding.pressed(in: g.controller?.physicalInputProfile))
+            return
+        }
+        guard active else { return }
         var speed = maxSpeed
         if g.rightTrigger.value > 0.3 { speed *= 0.25 }  // R2: precision
-        if g.leftTrigger.value > 0.3 { speed *= 2.0 }    // L2: fast
 
         let (mx, my) = curve(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
         if mx != 0 || my != 0 {
@@ -141,7 +168,9 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     // MARK: Clicks and keys
 
     func mouseButton(_ b: CGMouseButton, down: Bool) {
-        guard enabled, AXIsProcessTrusted() else { return }
+        // Always deliver a release for a press we sent, even if control was paused meanwhile.
+        let isRelease = !down && ((b == .left && leftDown) || (b == .right && rightDown))
+        guard active || isRelease else { return }
         let p = CGEvent(source: nil)?.location ?? .zero
         let type: CGEventType
         switch (b, down) {
@@ -162,7 +191,10 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     }
 
     func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
-        guard enabled, AXIsProcessTrusted() else { return }
+        guard active else { return }
+        var flags = flags
+        // A real keyboard marks arrow keys with these flags. Some apps and system shortcuts need them.
+        if (123...126).contains(code) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
             e.flags = flags
@@ -170,9 +202,30 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Open Mission Control directly, so it works whatever the keyboard shortcut is.
+    func missionControl() {
+        guard active else { return }
+        let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
+    /// Hold or release the left Control key. Mumla starts dictation while Control is held.
+    func dictate(_ down: Bool) {
+        if down { guard active, !controlHeld else { return } } else { guard controlHeld else { return } }
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 59, keyDown: down) else { return }
+        e.type = .flagsChanged
+        // 0x1 is the device bit for the left Control key (NX_DEVICELCTLKEYMASK).
+        e.flags = down ? CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x1) : []
+        e.post(tap: .cghidEventTap)
+        controlHeld = down
+    }
+
     func releaseAll() {
         if leftDown { mouseButton(.left, down: false) }
         if rightDown { mouseButton(.right, down: false) }
+        if controlHeld { dictate(false) }
         leftDown = false; rightDown = false
     }
 }
