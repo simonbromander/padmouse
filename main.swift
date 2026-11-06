@@ -65,7 +65,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         m.addItem(withTitle: "Controller: \(name)", action: nil, keyEquivalent: "")
         m.addItem(withTitle: trusted ? "Accessibility: granted" : "Accessibility: NOT granted", action: nil, keyEquivalent: "")
         m.addItem(.separator())
-        let s = m.addItem(withTitle: "Show cheat sheet (3 s)", action: #selector(previewCheatSheet), keyEquivalent: "")
+        let s = m.addItem(withTitle: "Show cheat sheet", action: #selector(previewCheatSheet), keyEquivalent: "")
         s.target = self
         let t = m.addItem(withTitle: enabled ? "Pause mouse control" : "Resume mouse control", action: #selector(toggle), keyEquivalent: "")
         t.target = self
@@ -93,15 +93,46 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     }
     @objc func quit() { releaseAll(); NSApp.terminate(nil) }
     @objc func previewCheatSheet() {
-        showCheatSheet(true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.showCheatSheet(false) }
+        // Opened from the menu: stay open until Share or B, or 30 seconds pass.
+        showCheatSheet(true, pinned: true)
+        let session = sheetSession
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            if self?.sheetSession == session { self?.showCheatSheet(false) }
+        }
     }
 
-    func showCheatSheet(_ show: Bool) {
-        if show { releaseAll() }
+    // Cheat sheet: hold Share to peek (closes on release), tap Share to keep it open.
+    var sheetPinned = false
+    var sheetSession = 0
+    var shareDownAt: TimeInterval = 0
+    var ignoreShareRelease = false
+    let tapLimit: TimeInterval = 0.4
+
+    func showCheatSheet(_ show: Bool, pinned: Bool = false) {
+        if show { releaseAll(); sheetSession += 1 }
+        sheetPinned = show && pinned
+        overlay.model.pinned = sheetPinned
         overlay.model.controllerName = pad?.controller?.vendorName ?? "No controller"
         overlay.model.paused = !enabled
         overlay.setVisible(show)
+    }
+
+    func shareChanged(_ down: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if down {
+            if overlay.isVisible && sheetPinned {   // second tap closes a pinned sheet
+                showCheatSheet(false)
+                ignoreShareRelease = true
+                return
+            }
+            shareDownAt = now
+            showCheatSheet(true)
+        } else {
+            if ignoreShareRelease { ignoreShareRelease = false; return }
+            guard overlay.isVisible else { return }
+            if now - shareDownAt < tapLimit { showCheatSheet(true, pinned: true) }  // short tap: keep open
+            else { showCheatSheet(false) }                                          // hold: close on release
+        }
     }
 
     func attach() {
@@ -111,7 +142,11 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         overlay.model.symbols = PadBinding.symbols(from: g.controller?.physicalInputProfile)
 
         g.buttonA.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.left, down: p) }
-        g.buttonB.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.right, down: p) }
+        g.buttonB.pressedChangedHandler = { [weak self] _, _, p in
+            guard let s = self else { return }
+            if p && s.overlay.isVisible && s.sheetPinned { s.showCheatSheet(false); return }  // B closes a pinned sheet
+            s.mouseButton(.right, down: p)
+        }
         g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
         g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }
         g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                        // Hold Control for Mumla
@@ -127,7 +162,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             s.toggle()
         }
         g.controller?.physicalInputProfile.buttons[GCInputButtonShare]?.pressedChangedHandler = { [weak self] _, _, p in
-            self?.showCheatSheet(p)
+            self?.shareChanged(p)
         }
     }
 

@@ -35,7 +35,7 @@ struct PadBinding: Identifiable {
         ("Voice and app", [
             PadBinding(id: dpadUp, fallbackSymbol: "dpad.up.filled", label: "Dictate with Mumla", hint: "Hold and talk"),
             PadBinding(id: GCInputButtonOptions, fallbackSymbol: "ellipsis.circle.fill", label: "Pause or resume"),
-            PadBinding(id: GCInputButtonShare, fallbackSymbol: "square.and.arrow.up.circle.fill", label: "Show this cheat sheet", hint: "Hold"),
+            PadBinding(id: GCInputButtonShare, fallbackSymbol: "square.and.arrow.up.circle.fill", label: "Show this cheat sheet", hint: "Tap to keep open · hold to peek"),
         ]),
     ]
 
@@ -71,6 +71,7 @@ final class OverlayModel: ObservableObject {
     @Published var symbols: [String: String] = [:]
     @Published var controllerName = ""
     @Published var paused = false
+    @Published var pinned = false
 
     func update(pressed new: Set<String>) {
         if new != pressed { pressed = new }
@@ -104,7 +105,7 @@ struct CheatSheetView: View {
                     .frame(width: 236, alignment: .leading)
                 }
             }
-            Text("Press a button to find it. Buttons do nothing while this sheet is open.")
+            Text(model.pinned ? "Press a button to find it. Press Share or B to close." : "Press a button to find it. Release Share to close, or tap Share to keep it open.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(28)
