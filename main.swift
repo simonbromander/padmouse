@@ -1,0 +1,184 @@
+// PadMouse: use a game controller (e.g. Stadia) as mouse and keyboard on macOS.
+import AppKit
+import GameController
+import ApplicationServices
+
+final class PadMouse: NSObject, NSApplicationDelegate {
+    var statusItem: NSStatusItem!
+    var enabled = true
+    var pad: GCExtendedGamepad?
+    var leftDown = false
+    var rightDown = false
+    var lastClickTime: TimeInterval = 0
+    var lastClickPoint = CGPoint.zero
+    var clickCount: Int64 = 0
+    var scrollRemainder = CGPoint.zero
+    let source = CGEventSource(stateID: .hidSystemState)
+
+    // Tuning
+    let tickHz = 120.0
+    let deadzone: Float = 0.12
+    let maxSpeed: CGFloat = 22      // px per tick at full tilt
+    let maxScroll: CGFloat = 28     // px per tick at full tilt
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        rebuildMenu()
+
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+
+        GCController.shouldMonitorBackgroundEvents = true
+        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach() }
+        NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.attach() }
+        GCController.startWirelessControllerDiscovery {}
+        attach()
+
+        Timer.scheduledTimer(withTimeInterval: 1.0 / tickHz, repeats: true) { [weak self] _ in self?.tick() }
+        Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.rebuildMenu() }
+    }
+
+    func rebuildMenu() {
+        let trusted = AXIsProcessTrusted()
+        statusItem.button?.title = !trusted ? "🎮⚠︎" : (enabled && pad != nil ? "🎮" : "🎮⏸")
+        let m = NSMenu()
+        let name = pad?.controller?.vendorName ?? "No controller"
+        m.addItem(withTitle: "Controller: \(name)", action: nil, keyEquivalent: "")
+        m.addItem(withTitle: trusted ? "Accessibility: granted" : "Accessibility: NOT granted", action: nil, keyEquivalent: "")
+        m.addItem(.separator())
+        let t = m.addItem(withTitle: enabled ? "Pause mouse control" : "Resume mouse control", action: #selector(toggle), keyEquivalent: "")
+        t.target = self
+        let q = m.addItem(withTitle: "Quit PadMouse", action: #selector(quit), keyEquivalent: "q")
+        q.target = self
+        statusItem.menu = m
+    }
+
+    @objc func toggle() { enabled.toggle(); releaseAll(); rebuildMenu() }
+    @objc func quit() { releaseAll(); NSApp.terminate(nil) }
+
+    func attach() {
+        pad = GCController.controllers().compactMap { $0.extendedGamepad }.first
+        rebuildMenu()
+        guard let g = pad else { return }
+
+        g.buttonA.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.left, down: p) }
+        g.buttonB.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.right, down: p) }
+        g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
+        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(126, flags: .maskControl) } } // Mission Control
+        g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(126) } }
+        g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(125) } }
+        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123) } }
+        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124) } }
+        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }  // Cmd+[ back
+        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } } // Cmd+] forward
+        g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }                // Return
+        g.buttonOptions?.pressedChangedHandler = { [weak self] _, _, p in
+            guard p, let s = self else { return }
+            s.toggle()
+        }
+    }
+
+    // MARK: Pointer and scroll
+
+    func curve(_ x: Float, _ y: Float) -> (CGFloat, CGFloat) {
+        let m = sqrtf(x * x + y * y)
+        guard m > deadzone else { return (0, 0) }
+        let n = min(1, (m - deadzone) / (1 - deadzone))
+        let k = CGFloat(n * n) / CGFloat(m)   // quadratic response for fine control
+        return (CGFloat(x) * k, CGFloat(y) * k)
+    }
+
+    func tick() {
+        guard enabled, let g = pad, AXIsProcessTrusted() else { return }
+        var speed = maxSpeed
+        if g.rightTrigger.value > 0.3 { speed *= 0.25 }  // R2: precision
+        if g.leftTrigger.value > 0.3 { speed *= 2.0 }    // L2: fast
+
+        let (mx, my) = curve(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
+        if mx != 0 || my != 0 {
+            var p = CGEvent(source: nil)?.location ?? .zero
+            p.x += mx * speed
+            p.y -= my * speed
+            p = clampToDisplays(p)
+            let type: CGEventType = leftDown ? .leftMouseDragged : (rightDown ? .rightMouseDragged : .mouseMoved)
+            let btn: CGMouseButton = rightDown && !leftDown ? .right : .left
+            if let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: btn) {
+                e.setIntegerValueField(.mouseEventDeltaX, value: Int64(mx * speed))
+                e.setIntegerValueField(.mouseEventDeltaY, value: Int64(-my * speed))
+                e.post(tap: .cghidEventTap)
+            }
+        }
+
+        let (sx, sy) = curve(g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value)
+        if sx != 0 || sy != 0 {
+            scrollRemainder.x += -sx * maxScroll
+            scrollRemainder.y += sy * maxScroll
+            let dx = Int32(scrollRemainder.x), dy = Int32(scrollRemainder.y)
+            scrollRemainder.x -= CGFloat(dx); scrollRemainder.y -= CGFloat(dy)
+            if dx != 0 || dy != 0,
+               let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
+                e.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    func clampToDisplays(_ p: CGPoint) -> CGPoint {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var n: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &n)
+        let rects = ids.prefix(Int(n)).map { CGDisplayBounds($0) }
+        if rects.contains(where: { $0.contains(p) }) { return p }
+        // Snap to the nearest point on the nearest display.
+        var best = p, bestD = CGFloat.infinity
+        for r in rects {
+            let q = CGPoint(x: min(max(p.x, r.minX), r.maxX - 1), y: min(max(p.y, r.minY), r.maxY - 1))
+            let d = hypot(q.x - p.x, q.y - p.y)
+            if d < bestD { bestD = d; best = q }
+        }
+        return best
+    }
+
+    // MARK: Clicks and keys
+
+    func mouseButton(_ b: CGMouseButton, down: Bool) {
+        guard enabled, AXIsProcessTrusted() else { return }
+        let p = CGEvent(source: nil)?.location ?? .zero
+        let type: CGEventType
+        switch (b, down) {
+        case (.left, true): type = .leftMouseDown; leftDown = true
+        case (.left, false): type = .leftMouseUp; leftDown = false
+        case (.right, true): type = .rightMouseDown; rightDown = true
+        default: type = .rightMouseUp; rightDown = false
+        }
+        if b == .left && down {
+            let now = ProcessInfo.processInfo.systemUptime
+            let near = hypot(p.x - lastClickPoint.x, p.y - lastClickPoint.y) < 6
+            clickCount = (now - lastClickTime < NSEvent.doubleClickInterval && near) ? clickCount + 1 : 1
+            lastClickTime = now; lastClickPoint = p
+        }
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: b) else { return }
+        e.setIntegerValueField(.mouseEventClickState, value: b == .left ? clickCount : 1)
+        e.post(tap: .cghidEventTap)
+    }
+
+    func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
+        guard enabled, AXIsProcessTrusted() else { return }
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+            e.flags = flags
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
+    func releaseAll() {
+        if leftDown { mouseButton(.left, down: false) }
+        if rightDown { mouseButton(.right, down: false) }
+        leftDown = false; rightDown = false
+    }
+}
+
+let app = NSApplication.shared
+let delegate = PadMouse()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
