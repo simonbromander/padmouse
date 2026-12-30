@@ -17,6 +17,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     var scrollRemainder = CGPoint.zero
     let source = CGEventSource(stateID: .hidSystemState)
     let overlay = CheatSheetOverlay()
+    var postEvent: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
 
     // Tuning
     let tickHz = 120.0
@@ -29,12 +30,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // Start at login by default, unless the user turned it off in the menu.
-        let login = SMAppService.mainApp
-        if !UserDefaults.standard.bool(forKey: "loginItemOptOut") && login.status != .enabled {
-            do { try login.register() } catch { NSLog("PadMouse: login item register failed: \(error)") }
-        }
-        NSLog("PadMouse: login item status \(login.status.rawValue)")
+        // Only register when explicitly requested from the menu.
         rebuildMenu()
 
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -42,7 +38,9 @@ final class PadMouse: NSObject, NSApplicationDelegate {
 
         GCController.shouldMonitorBackgroundEvents = true
         NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach() }
-        NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.attach() }
+        NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] note in
+            self?.attach(excluding: note.object as? GCController)
+        }
         GCController.startWirelessControllerDiscovery {}
         attach()
 
@@ -91,16 +89,20 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     @objc func toggle() { enabled.toggle(); releaseAll(); rebuildMenu() }
     @objc func toggleLoginItem() {
         let service = SMAppService.mainApp
-        if service.status == .enabled {
-            try? service.unregister()
-            UserDefaults.standard.set(true, forKey: "loginItemOptOut")
-        } else {
-            try? service.register()
-            UserDefaults.standard.set(false, forKey: "loginItemOptOut")
-            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        do {
+            switch service.status {
+            case .enabled: try service.unregister()
+            case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
+            default:
+                try service.register()
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } catch {
+            NSAlert(error: error).runModal()
         }
         rebuildMenu()
     }
+    func applicationWillTerminate(_ notification: Notification) { releaseAll() }
     @objc func quit() { releaseAll(); NSApp.terminate(nil) }
     @objc func previewCheatSheet() {
         // Opened from the menu: stay open until Share or B, or 30 seconds pass.
@@ -145,39 +147,68 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         }
     }
 
-    func attach() {
-        pad = GCController.controllers().compactMap { $0.extendedGamepad }.first
+    private var boundButtons: [GCControllerButtonInput] = []
+    private var generation = 0
+
+    func resetController() {
+        // A disconnect can arrive without a final button-up callback.
+        generation += 1
+        for button in boundButtons { button.pressedChangedHandler = nil }
+        boundButtons.removeAll()
+        releaseAll()
+        pad = nil
+        if overlay.isVisible { showCheatSheet(false) }
+        sheetSession += 1
+        sheetPinned = false
+        ignoreShareRelease = false
+        shareDownAt = 0
+        overlay.model.pressed = []
+        overlay.model.symbols = [:]
+        scrollRemainder = .zero
+        lastClickTime = 0
+        clickCount = 0
+    }
+
+    func attach(excluding disconnected: GCController? = nil) {
+        let next = GCController.controllers().filter { $0 !== disconnected }.compactMap { $0.extendedGamepad }.first
+        guard next !== pad else { return }
+        resetController()
+        pad = next
         rebuildMenu()
-        guard let g = pad else { return }
+        guard let g = next else { return }
         overlay.model.symbols = PadBinding.symbols(from: g.controller?.physicalInputProfile)
 
-        g.buttonA.pressedChangedHandler = { [weak self] _, _, p in self?.mouseButton(.left, down: p) }
-        g.buttonB.pressedChangedHandler = { [weak self] _, _, p in
-            guard let s = self else { return }
-            if p && s.overlay.isVisible && s.sheetPinned { s.showCheatSheet(false); return }  // B closes a pinned sheet
-            s.mouseButton(.right, down: p)
+        let session = generation
+        func bind(_ button: GCControllerButtonInput?, _ action: @escaping (PadMouse, Bool) -> Void) {
+            guard let button else { return }
+            boundButtons.append(button)
+            button.pressedChangedHandler = { [weak self] _, _, pressed in
+                // Ignore deliveries queued before a disconnect or controller swap.
+                guard let self, self.generation == session else { return }
+                action(self, pressed)
+            }
         }
-        g.buttonX.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(53) } }                  // Escape
-        g.buttonY.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(51) } }                  // Backspace
-        g.dpad.up.pressedChangedHandler = { [weak self] _, _, p in self?.dictate(p) }                        // Hold Control for Mumla
-        g.dpad.down.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }               // Return
-        // D-pad left and right: back and forward (Cmd+[ / Cmd+]).
-        g.dpad.left.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(33, flags: .maskCommand) } }
-        g.dpad.right.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(30, flags: .maskCommand) } }
-        // L1 and R1 switch desktops (Control+Left / Control+Right, the macOS default shortcuts).
-        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(123, flags: .maskControl) } }
-        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(124, flags: .maskControl) } }
-        // Left stick click (L3) sends Return. Right stick click (R3) sends Cmd+Return, the "approve" shortcut in Claude.
-        g.leftThumbstickButton?.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36) } }
-        g.rightThumbstickButton?.pressedChangedHandler = { [weak self] _, _, p in if p { self?.key(36, flags: .maskCommand) } }
-        g.buttonMenu.pressedChangedHandler = { [weak self] _, _, p in if p { self?.missionControl() } }     // Mission Control
-        g.buttonOptions?.pressedChangedHandler = { [weak self] _, _, p in
-            guard p, let s = self, !s.overlay.isVisible else { return }
-            s.toggle()
+        bind(g.buttonA) { $0.mouseButton(.left, down: $1) }
+        bind(g.buttonB) { app, pressed in
+            if pressed && app.overlay.isVisible && app.sheetPinned {
+                app.showCheatSheet(false)
+                return
+            }
+            app.mouseButton(.right, down: pressed)
         }
-        g.controller?.physicalInputProfile.buttons[GCInputButtonShare]?.pressedChangedHandler = { [weak self] _, _, p in
-            self?.shareChanged(p)
-        }
+        bind(g.buttonX) { if $1 { $0.key(53) } } // Escape
+        bind(g.buttonY) { if $1 { $0.key(51) } } // Backspace
+        bind(g.dpad.up) { $0.dictate($1) }
+        bind(g.dpad.down) { if $1 { $0.key(36) } }
+        bind(g.dpad.left) { if $1 { $0.key(33, flags: .maskCommand) } }
+        bind(g.dpad.right) { if $1 { $0.key(30, flags: .maskCommand) } }
+        bind(g.leftShoulder) { if $1 { $0.key(123, flags: .maskControl) } }
+        bind(g.rightShoulder) { if $1 { $0.key(124, flags: .maskControl) } }
+        bind(g.leftThumbstickButton) { if $1 { $0.key(36) } }
+        bind(g.rightThumbstickButton) { if $1 { $0.key(36, flags: .maskCommand) } }
+        bind(g.buttonMenu) { if $1 { $0.missionControl() } }
+        bind(g.buttonOptions) { if $1 && !$0.overlay.isVisible { $0.toggle() } }
+        bind(g.controller?.physicalInputProfile.buttons[GCInputButtonShare]) { $0.shareChanged($1) }
     }
 
     // MARK: Pointer and scroll
@@ -213,7 +244,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
                 e.setIntegerValueField(.mouseEventDeltaX, value: Int64(mx * speed))
                 e.setIntegerValueField(.mouseEventDeltaY, value: Int64(-my * speed))
                 e.flags = []  // Never inherit a held modifier (Control+click would be a right click).
-                e.post(tap: .cghidEventTap)
+                postEvent(e)
             }
         }
 
@@ -226,7 +257,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             if dx != 0 || dy != 0,
                let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
                 e.flags = []
-                e.post(tap: .cghidEventTap)
+                postEvent(e)
             }
         }
     }
@@ -252,7 +283,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
     func mouseButton(_ b: CGMouseButton, down: Bool) {
         // Always deliver a release for a press we sent, even if control was paused meanwhile.
         let isRelease = !down && ((b == .left && leftDown) || (b == .right && rightDown))
-        guard active || isRelease else { return }
+        guard down ? active : isRelease else { return }
         let p = CGEvent(source: nil)?.location ?? .zero
         let type: CGEventType
         switch (b, down) {
@@ -270,7 +301,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: b) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: b == .left ? clickCount : 1)
         e.flags = []  // Never inherit a held modifier (Control+click would be a right click).
-        e.post(tap: .cghidEventTap)
+        postEvent(e)
     }
 
     /// Send one key press. Modifier keys in `flags` are pressed and released as separate events,
@@ -289,7 +320,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: k, keyDown: down) else { return }
             if modifier { e.type = .flagsChanged }
             e.flags = f
-            e.post(tap: .cghidEventTap)
+            postEvent(e)
         }
         for (flag, k) in mods { held.insert(flag); post(k, down: true, flags: held, modifier: true) }
         post(code, down: true, flags: held.union(extra), modifier: false)
@@ -313,7 +344,7 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         e.type = .flagsChanged
         // 0x1 is the device bit for the left Control key (NX_DEVICELCTLKEYMASK).
         e.flags = down ? CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x1) : []
-        e.post(tap: .cghidEventTap)
+        postEvent(e)
         controlHeld = down
     }
 
@@ -321,12 +352,16 @@ final class PadMouse: NSObject, NSApplicationDelegate {
         if leftDown { mouseButton(.left, down: false) }
         if rightDown { mouseButton(.right, down: false) }
         if controlHeld { dictate(false) }
-        leftDown = false; rightDown = false
+        leftDown = false; rightDown = false; controlHeld = false
     }
 }
 
+#if TESTING
+runTests()
+#else
 let app = NSApplication.shared
 let delegate = PadMouse()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
+#endif

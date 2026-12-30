@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PadMouse · Use a game controller as a mouse on Mac</title>
+<meta name="description" content="Move the pointer, scroll, drag and switch desktops with a game controller. PadMouse lives in your Mac’s menu bar.">
+<link rel="icon" href="app-icon.png">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172620;--green:#006443;--rule:#cdcec4;--dim:#52615a}
+body{margin:0 auto;width:min(1140px,89%);background:#f8f7f1;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+header,footer,.brand,nav,.actions{display:flex;align-items:center}
+header,footer{justify-content:space-between;padding:27px 0}
+header{border-bottom:1px solid var(--rule)}
+.brand{gap:12px;letter-spacing:-.8px;font-size:23px;font-weight:650}
+img{border-radius:23%;box-shadow:0 2px 4px #062d1924}
+a{color:inherit;text-underline-offset:4px;text-decoration:none}
+a:hover{text-decoration:underline}
+nav,.actions{gap:28px;font-size:15px;font-weight:500}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4%;padding:clamp(54px,7vw,100px) 0}
+h1,h2,p,figure{margin:0}
+h1{font:normal clamp(48px,5.9vw,79px)/1.01 Georgia,serif;letter-spacing:-.055em}
+em{color:var(--green);font-weight:400}
+.lead{max-width:440px;margin:26px 0 32px;color:var(--dim);font-size:clamp(18px,1.5vw,21px);line-height:1.55;letter-spacing:-.02em}
+.primary{padding:14px 23px;border-radius:28px;background:#064b36;color:white;box-shadow:inset 0 1px 1px #ffffff42,0 2px 3px #07271b16}
+.primary:hover{background:#006443;text-decoration:none}
+.primary span{padding-left:12px}
+.small,footer{font-size:14px;color:var(--dim)}
+.small{margin-top:16px}
+figure{min-width:0;text-align:center}
+svg{display:block;width:100%;overflow:visible}
+g[role]{cursor:pointer;outline:none}
+g[role] .key{fill:url(#button);stroke:#eeeae2;stroke-width:1;filter:url(#raised)}
+g[role] text{pointer-events:none;fill:#073e2e;font:600 16px -apple-system,BlinkMacSystemFont,sans-serif;text-anchor:middle}
+g[role][aria-pressed=true] .key,g[role]:hover .key,g[role]:focus-visible .key{fill:#b5f7c9;stroke:#cfffe2;stroke-width:3}
+g[role]:focus-visible .key{stroke:#ffb95e;stroke-width:5}
+figcaption{min-height:60px;margin-top:8px;font-size:16px}
+figcaption span{color:var(--dim);display:block;font-size:14px;margin-top:5px}
+section,footer{border-top:1px solid var(--rule)}
+section{padding:42px 0 55px}
+h2{font:normal 37px/1.2 Georgia,serif;letter-spacing:-1.6px}
+.steps{display:grid;gap:5%;grid-template-columns:repeat(3,1fr);margin-top:29px}
+h3{font-weight:570;letter-spacing:-.03em;font-size:19px;margin:0 0 9px}
+h3 i{font:italic 20px Georgia,serif;color:var(--green);margin-right:7px}
+.steps p,details p{color:var(--dim);line-height:1.6}
+.steps a,details a{text-decoration:underline}
+details{margin-top:25px;max-width:730px}
+details p{margin:12px 0}
+summary{cursor:pointer;color:var(--green);font-weight:550}
+code{font-size:.92em;white-space:nowrap}
+a:focus-visible,summary:focus-visible{outline:2px solid #087858;outline-offset:4px}
+@media(max-width:850px){body{max-width:620px}.hero{grid-template-columns:1fr;gap:35px;padding:45px 0 24px}h1{font-size:clamp(44px,10.7vw,75px)}.lead{margin:20px 0 24px}.steps{grid-template-columns:1fr;gap:25px}figure{max-width:490px;width:100%;margin:auto}header{padding:18px 0}nav{gap:18px}.brand{font-size:20px;gap:9px}.brand img{width:36px;height:36px}section{padding:32px 0}.actions{gap:20px}figcaption{min-height:75px}nav a:first-child{display:none}}
+@media(max-width:380px){.actions{font-size:14px;gap:14px}.primary{padding:13px 15px}.primary span{padding-left:4px}}
+</style>
+</head>
+<body>
+<header><div class="brand"><img width="42" height="42" src="app-icon.png" alt="">PadMouse</div><nav><a href="#setup">Set up</a><a href="https://github.com/simonbromander/padmouse">GitHub ↗</a></nav></header>
+<main>
+<div class="hero">
+<div>
+<h1>Control your Mac<br><em>from the couch.</em></h1>
+<p class="lead">Turn your game controller into a mouse. Move the pointer with the left stick, scroll with the right, and hold Share for a live guide to every button.</p>
+<div class="actions"><a class="primary" href="https://github.com/simonbromander/padmouse/releases/latest/download/PadMouse.zip">Download for Mac <span>↓</span></a><a href="#controls" id="try">Try the controls</a></div>
+<p class="small">Free · macOS 13+ · Apple silicon and Intel</p>
+</div>
+<figure id="controls">
+<svg viewBox="0 0 560 365" role="group" aria-label="Interactive controller map">
+<defs>
+<linearGradient id="case" x1="0" x2=".28" y1="0" y2="1"><stop stop-color="#21835e"/><stop offset=".34" stop-color="#005c40"/><stop offset=".87" stop-color="#033527"/><stop offset="1" stop-color="#06291f"/></linearGradient>
+<linearGradient id="button" x1=".2" y1="0" x2=".6" y2="1"><stop stop-color="#fffefa"/><stop offset="1" stop-color="#d8d9cf"/></linearGradient>
+<radialGradient id="rim"><stop offset=".76" stop-color="#042b20"/><stop offset=".92" stop-color="#001f17"/><stop offset="1" stop-color="#357259"/></radialGradient>
+<filter id="shadow" x="-35%" y="-35%" height="190%" width="170%"><feDropShadow dx="0" dy="15" stdDeviation="13" flood-color="#152a20" flood-opacity=".28"/></filter>
+<filter id="raised" x="-50%" y="-50%" width="200%" height="220%"><feDropShadow dx="0" dy="4" stdDeviation="2.5" flood-color="#001c14" flood-opacity=".85"/></filter>
+<path id="shell" d="M151 44 Q280 63 409 44 C478 34 502 95 518 160 Q539 243 537 292 C534 336 492 351 461 322 L389 258 Q378 253 352 253 H208 Q182 253 171 258 L99 322 C68 351 26 336 23 292 Q21 243 42 160 C58 95 82 34 151 44Z"/>
+</defs>
+<use href="#shell" transform="translate(0 6)" fill="#001f17" filter="url(#shadow)"/>
+<g role="button" tabindex="0" aria-label="L1 and R1" data-desc="Switch to the desktop on the left or right.">
+<rect x="95" y="18" width="93" height="48" rx="18" class="key"/><rect x="372" y="18" width="93" height="48" rx="18" class="key"/><text x="142" y="38" style="font-size:13px">L1</text><text x="418" y="38" style="font-size:13px">R1</text></g>
+<use href="#shell" fill="url(#case)" stroke="#ffffff55" stroke-width="2" pointer-events="none"/>
+<g transform="translate(127 131)" role="button" tabindex="0" aria-label="D-pad" data-desc="Left and right go back and forward. Down sends Return. Hold up for Control.">
+<path class="key" d="M-11 -48H11Q16 -48 16 -43V-16H43Q48 -16 48 -11V11Q48 16 43 16H16V43Q16 48 11 48H-11Q-16 48 -16 43V16H-43Q-48 16 -48 11V-11Q-48 -16 -43 -16H-16V-43Q-16 -48 -11 -48Z"/>
+<circle r="10" fill="#063323" opacity=".09"/></g>
+<g role="button" tabindex="0" aria-label="Share" data-desc="Hold for the live button guide. Tap to keep it open."><rect class="key" x="202" y="96" width="38" height="26" rx="13"/><path fill="none" stroke="#104b36" stroke-width="2" d="M215 107v8h12v-8m-6 4v-9m-4 4 4-4 4 4"/></g>
+<g role="button" tabindex="0" aria-label="Menu" data-desc="Open Mission Control to see your windows."><rect class="key" x="320" y="96" width="38" height="26" rx="13"/><path stroke="#104b36" stroke-width="2" d="M332 105h14m-14 4h14m-14 4h14"/></g>
+<g role="button" tabindex="0" aria-label="Options" data-desc="Pause or resume mouse control."><circle cx="280" cy="147" r="15" class="key"/><text x="280" y="151">···</text></g>
+<g role="button" tabindex="0" aria-label="Left stick" aria-pressed="true" data-desc="Move the pointer. Press the stick for Return." transform="translate(207 204)"><circle r="51" fill="url(#rim)"/><circle class="key" r="39"/><circle r="31" fill="none" stroke="#001f171f" stroke-width="2"/><text y="6">L</text></g>
+<g role="button" tabindex="0" aria-label="Right stick" data-desc="Scroll in any direction. Press for Command + Return." transform="translate(353 204)"><circle r="51" fill="url(#rim)"/><circle class="key" r="39"/><circle r="31" fill="none" stroke="#001f171f" stroke-width="2"/><text y="6">R</text></g>
+<g role="button" tabindex="0" aria-label="Y" data-desc="Delete the previous character with Backspace."><circle class="key" cx="433" cy="91" r="20"/><text x="433" y="97">Y</text></g>
+<g role="button" tabindex="0" aria-label="X" data-desc="Send Escape to dismiss a dialog or leave full screen."><circle class="key" cx="393" cy="131" r="20"/><text x="393" y="137">X</text></g>
+<g role="button" tabindex="0" aria-label="B" data-desc="Right-click, or close the pinned guide."><circle class="key" cx="473" cy="131" r="20"/><text x="473" y="137">B</text></g>
+<g role="button" tabindex="0" aria-label="A" data-desc="Click once, double-click, or hold to drag."><circle class="key" cx="433" cy="171" r="20"/><text x="433" y="177">A</text></g>
+</svg>
+<figcaption><div aria-live="polite"><strong>Left stick</strong> · Move the pointer. Press the stick for Return.</div><span>Select a control to see what it does.</span></figcaption>
+</figure>
+</div>
+<section id="setup">
+<h2>Get started</h2>
+<div class="steps">
+<div><h3><i>01</i> Pair your controller</h3><p>Connect a gamepad with two sticks over Bluetooth or USB. Button names vary by controller.</p></div>
+<div><h3><i>02</i> Install PadMouse</h3><p>Unzip <a href="https://github.com/simonbromander/padmouse/releases/latest/download/PadMouse.zip">PadMouse.zip</a> and drag the app to Applications. The app is signed by Simon Bromander and notarized by Apple.</p></div>
+<div><h3><i>03</i> Allow mouse control</h3><p>Open PadMouse and grant Accessibility access so it can send clicks and keystrokes. Use the menu bar to pause it or enable Start at login.</p></div>
+</div>
+<details><summary>What if my controller has no Share button?</summary><p>Choose “Show cheat sheet” in the menu bar. Press any button to highlight its action. While the guide is open, PadMouse pauses clicks and shortcuts.</p></details>
+<details><summary>How do I slow down the pointer?</summary><p>Hold the right trigger for quarter speed, or the left trigger for double speed. Release it to go back to normal.</p></details>
+<details><summary>Can I dictate with the controller?</summary><p>Holding up on the D-pad holds the Control key. If you use <a href="https://mumla.app">Mumla</a> with that shortcut, hold up while you speak and release to finish.</p></details>
+</section>
+</main>
+<footer><a href="https://simonbromander.com/">Simon Bromander ↗</a><a href="https://github.com/simonbromander/padmouse">MIT license · View source ↗</a></footer>
+<script>
+const buttons = [...document.querySelectorAll('g[role=button]')];
+const label = document.querySelector('figcaption div');
+function select(button) {
+  for (const key of buttons) key.setAttribute('aria-pressed',String(key===button));
+  const title=document.createElement('strong');
+  title.textContent=button.getAttribute('aria-label');
+  label.replaceChildren(title,' · '+button.dataset.desc);
+}
+for (const key of buttons) {
+  key.addEventListener('click',()=>select(key));
+  key.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(key)}});
+}
+select(buttons.find(k=>k.getAttribute('aria-pressed')==='true'));
+document.querySelector('#try').addEventListener('click',e=>{
+  e.preventDefault();
+  const key=buttons.find(k=>k.getAttribute('aria-label')==='A');
+  select(key);
+  key.focus({preventScroll:true});
+  document.querySelector('figure').scrollIntoView({block:'center'});
+});
+</script>
+</body>
+</html>

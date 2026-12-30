@@ -7,13 +7,19 @@
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.padmouse</string>
+	<string>dev.brm.PadMouse</string>
 	<key>CFBundleName</key>
 	<string>PadMouse</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>0.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>PadMouse uses Accessibility to send clicks and keyboard shortcuts from your game controller.</string>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 	<key>LSUIElement</key>
